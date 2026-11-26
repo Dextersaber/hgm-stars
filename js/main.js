@@ -1,7 +1,9 @@
 import { Galaxy, formatTokens } from "./galaxy.js";
-import { providerColor } from "./layout.js";
+import { providerColor, monogram, canonicalLab } from "./layout.js";
 
 const canvas = document.getElementById("galaxy");
+const fxCanvas = document.getElementById("galaxy-fx");
+const badgeLayer = document.getElementById("lab-badges");
 const tooltip = document.getElementById("tooltip");
 const tipIcon = document.getElementById("tip-icon");
 const tipProvider = document.getElementById("tip-provider");
@@ -19,15 +21,73 @@ const params = new URLSearchParams(location.search);
 const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const startPaused = params.has("paused") || params.get("pause") === "1" || prefersReduced;
 
-const data = await fetch("./data/models.json").then((r) => {
-  if (!r.ok) throw new Error(`Failed to load models.json (${r.status})`);
-  return r.json();
-});
+const [data, iconManifest] = await Promise.all([
+  fetch("./data/models.json").then((r) => {
+    if (!r.ok) throw new Error(`Failed to load models.json (${r.status})`);
+    return r.json();
+  }),
+  fetch("./icons/brands/manifest.json")
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({})),
+]);
+
+function iconSrc(labSlug) {
+  const key = canonicalLab(labSlug);
+  return iconManifest[key] ? `./${iconManifest[key]}` : null;
+}
 
 countEl.textContent = `${data.models.length}+`;
 tipPeriod.textContent = data.period?.label || "Last 7 days";
 
+const badgeEls = new Map();
+
+function buildBadges(galaxy) {
+  badgeLayer.replaceChildren();
+  badgeEls.clear();
+  for (const c of galaxy.layout.clusters) {
+    const src = iconSrc(c.provider);
+    // Always badge labs with a real mark; monograms only for mid/large bursts
+    // so the periphery does not fill with letter tiles.
+    if (!src && c.nodes.length < 5) continue;
+    const el = document.createElement("div");
+    el.className = "lab-badge";
+    el.dataset.lab = c.provider;
+    const inner = document.createElement("div");
+    inner.className = "lab-badge-inner";
+    if (src) {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = "";
+      img.draggable = false;
+      inner.append(img);
+    } else {
+      const letter = document.createElement("span");
+      letter.className = "lab-badge-letter";
+      letter.textContent = monogram(c.providerName);
+      letter.style.background = providerColor(c.providerName);
+      inner.append(letter);
+    }
+    el.append(inner);
+    badgeLayer.append(el);
+    badgeEls.set(c, el);
+  }
+}
+
+function syncBadges(galaxy) {
+  const w = galaxy.width;
+  const h = galaxy.height;
+  const pad = 18;
+  for (const [c, el] of badgeEls) {
+    const on =
+      c.sx > pad && c.sx < w - pad && c.sy > pad && c.sy < h - pad;
+    el.style.opacity = on ? "1" : "0";
+    el.style.transform = `translate(${c.sx}px, ${c.sy}px) translate(-50%, -50%)`;
+    el.style.zIndex = String(Math.max(0, Math.round(c.sy)));
+  }
+}
+
 const galaxy = new Galaxy(canvas, data, {
+  fxCanvas,
   paused: startPaused,
   onHover: (node) => {
     if (!node) {
@@ -36,8 +96,11 @@ const galaxy = new Galaxy(canvas, data, {
     }
     showTooltip(node);
   },
+  onFrame: syncBadges,
 });
 
+buildBadges(galaxy);
+canvas.setAttribute("aria-label", galaxy.ariaLabel());
 window.__galaxy = galaxy;
 
 syncPauseButton();
@@ -45,7 +108,6 @@ galaxy.start();
 
 if (params.get("hover")) {
   const id = params.get("hover");
-  // Allow one layout tick so screen positions exist, then pin the card.
   requestAnimationFrame(() => {
     const node = galaxy.highlight(id) || highlightBySlug(id);
     if (node) showTooltip(node);
@@ -93,8 +155,20 @@ function showTooltip(node) {
   const m = node.model;
   tipProvider.textContent = m.provider;
   tipName.textContent = m.slug;
-  tipIcon.textContent = (m.provider === "xAI" ? "x" : m.provider.charAt(0)).toUpperCase();
-  tipIcon.style.background = providerColor(m.provider);
+
+  const src = iconSrc(m.providerSlug);
+  tipIcon.replaceChildren();
+  if (src) {
+    tipIcon.style.background = "#fff";
+    tipIcon.style.color = "";
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "";
+    tipIcon.append(img);
+  } else {
+    tipIcon.style.background = providerColor(m.provider);
+    tipIcon.textContent = monogram(m.provider);
+  }
 
   const tokens = formatTokens(m.tokens);
   if (m.rank && tokens) {
@@ -155,7 +229,6 @@ function positionTooltip(node) {
     if (!overlaps(c.x, c.y, hero)) chosen = c;
   }
 
-  // Nodes sitting on the typography: park the card just to the right of the hero.
   if (hero && overlaps(chosen.x, chosen.y, hero)) {
     const side = clamp(hero.right + 14, node.sy - th * 0.35);
     if (side.x + tw <= window.innerWidth - pad) chosen = side;
@@ -175,7 +248,6 @@ function syncPauseButton() {
   pauseBtn.title = paused ? "Play" : "Pause";
 }
 
-// Keep the tooltip locked to its star while the disc is in motion.
 (function follow() {
   if (!tooltip.hidden && galaxy.hover) positionTooltip(galaxy.hover);
   requestAnimationFrame(follow);

@@ -1,20 +1,23 @@
 /**
  * Canvas 2D galaxy renderer.
- * Rings, clusters, edges, nodes, dust, hit-testing and the orbital animation
- * are all drawn with CanvasRenderingContext2D — no WebGL / Three.js / SVG scene.
+ * Main canvas: rings, starburst clusters, spokes, nodes, hit-testing, orbit.
+ * Effects canvas: occasional random twinkles (pointer-events: none).
  */
 
 import {
   buildLayout,
   ELLIPSE_ASPECT,
   RING_RADII,
-  providerColor,
+  labSummary,
 } from "./layout.js";
 
 export class Galaxy {
   constructor(canvas, data, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
+    this.fxCanvas = options.fxCanvas || null;
+    this.fxCtx = this.fxCanvas ? this.fxCanvas.getContext("2d", { alpha: true, desynchronized: true }) : null;
+    this.onFrame = options.onFrame || (() => {});
     this.data = data;
     this.onHover = options.onHover || (() => {});
     this.paused = options.paused ?? false;
@@ -31,12 +34,11 @@ export class Galaxy {
     this.width = 0;
     this.height = 0;
     this._raf = 0;
+    this.twinkles = [];
+    this._twinkleAcc = 0;
     this._onResize = () => this.resize();
     this._onMove = (e) => this._pointer(e.clientX, e.clientY);
     this._onLeave = () => this._setHover(null);
-    this._onClick = () => {
-      /* hover is enough; click keeps the card open via pinned if desired */
-    };
 
     window.addEventListener("resize", this._onResize);
     canvas.addEventListener("pointermove", this._onMove);
@@ -77,6 +79,12 @@ export class Galaxy {
     return this.data.models.filter((m) => m.rank).slice(0, k);
   }
 
+  ariaLabel() {
+    const labs = this.layout.labs || [];
+    const summary = labSummary(labs);
+    return `Every model as a point, grouped by the lab that makes it: ${summary}.`;
+  }
+
   start() {
     if (this.running) return;
     this.running = true;
@@ -85,31 +93,41 @@ export class Galaxy {
       if (!this.running) return;
       const dt = Math.min(0.064, (ts - this.lastTs) / 1000);
       this.lastTs = ts;
-      if (!this.paused) this.time += dt;
+      if (!this.paused) {
+        this.time += dt;
+        this._spawnTwinkles(dt);
+        this._advanceTwinkles(dt);
+      }
       this._update(this.time);
       this._draw();
+      this._drawTwinkles();
+      this.onFrame(this);
       this._raf = requestAnimationFrame(loop);
     };
     this._raf = requestAnimationFrame(loop);
   }
 
   resize() {
-    const canvas = this.canvas;
-    const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    this.dpr = dpr;
+    const apply = (canvas, ctx) => {
+      if (!canvas || !ctx) return;
+      canvas.width = Math.round(this.width * this.dpr);
+      canvas.height = Math.round(this.height * this.dpr);
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    };
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(2.5, window.devicePixelRatio || 1);
     this.width = Math.max(1, rect.width);
     this.height = Math.max(1, rect.height);
-    canvas.width = Math.round(this.width * dpr);
-    canvas.height = Math.round(this.height * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Galaxy sits slightly right of center so the hero type has room.
+    apply(this.canvas, this.ctx);
+    apply(this.fxCanvas, this.fxCtx);
     this.cx = this.width * 0.54;
     this.cy = this.height * 0.50;
     this.scale = Math.max(this.width * 0.58, this.height * 1.08);
     if (!this.running) {
       this._update(this.time);
       this._draw();
+      this._drawTwinkles();
+      this.onFrame(this);
     }
   }
 
@@ -125,26 +143,16 @@ export class Galaxy {
     const clusters = this.layout.clusters;
     for (const c of clusters) {
       const ang = c.angle + c.speed * t;
-      const cos = Math.cos(ang);
-      const sin = Math.sin(ang);
-      const cx = c.ringRadius * cos;
-      const cy = c.ringRadius * sin;
-      c.wx = cx;
-      c.wy = cy;
+      const center = this.discToScreen(c.ringRadius * Math.cos(ang), c.ringRadius * Math.sin(ang));
+      c.sx = center.x;
+      c.sy = center.y;
+      // Local firework coords stay isotropic (circular on screen), not disc-flattened.
       for (const n of c.nodes) {
         const node = n.ref;
         const wobbleX = Math.sin(t * 0.35 + node.wobblePhase) * node.wobbleAmp;
         const wobbleY = Math.cos(t * 0.28 + node.wobblePhase) * node.wobbleAmp * 0.7;
-        const lx = node.lx + wobbleX;
-        const ly = node.ly + wobbleY;
-        // Keep cluster arms in the disc plane (silhouette stays a stable ellipse).
-        const dx = lx * cos - ly * sin;
-        const dy = lx * sin + ly * cos;
-        const s = this.discToScreen(cx + dx, cy + dy);
-        node.x = cx + dx;
-        node.y = cy + dy;
-        node.sx = s.x;
-        node.sy = s.y;
+        node.sx = center.x + (node.lx + wobbleX) * this.scale;
+        node.sy = center.y + (node.ly + wobbleY) * this.scale;
       }
     }
 
@@ -153,12 +161,6 @@ export class Galaxy {
       const s = this.discToScreen(d.ring * Math.cos(ang), d.ring * Math.sin(ang));
       d.sx = s.x;
       d.sy = s.y;
-    }
-    for (const m of this.layout.markers) {
-      const ang = m.angle0 + m.speed * t;
-      const s = this.discToScreen(m.ring * Math.cos(ang), m.ring * Math.sin(ang));
-      m.sx = s.x;
-      m.sy = s.y;
     }
   }
 
@@ -169,8 +171,6 @@ export class Galaxy {
     ctx.clearRect(0, 0, w, h);
 
     this._drawRings(ctx);
-    this._drawDustEdges(ctx);
-    this._drawMarkers(ctx);
     this._drawDust(ctx);
     this._drawEdges(ctx);
     this._drawNodes(ctx);
@@ -180,13 +180,12 @@ export class Galaxy {
   _drawRings(ctx) {
     ctx.save();
     ctx.translate(this.cx, this.cy);
-    // A few extra faint inner/outer guides so the disc feels deeper.
     const rings = [0.12, ...RING_RADII, 1.06];
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
       ctx.beginPath();
       ctx.ellipse(0, 0, r * this.scale, r * ELLIPSE_ASPECT * this.scale, 0, 0, Math.PI * 2);
-      const alpha = i === 0 || i === rings.length - 1 ? 0.045 : 0.075;
+      const alpha = i === 0 || i === rings.length - 1 ? 0.045 : 0.078;
       ctx.strokeStyle = `rgba(70, 70, 82, ${alpha})`;
       ctx.lineWidth = 1;
       ctx.stroke();
@@ -194,49 +193,43 @@ export class Galaxy {
     ctx.restore();
   }
 
+  _endpoint(ref, cluster) {
+    if (ref === "center") return { x: cluster.sx, y: cluster.sy };
+    return { x: ref.sx, y: ref.sy };
+  }
+
   _drawEdges(ctx) {
     const hover = this.hover;
     const hoverCluster = hover ? hover.cluster : -1;
     ctx.lineCap = "round";
+    const clusters = this.layout.clusters;
     for (const e of this.layout.edges) {
-      const ax = e.a.sx;
-      const ay = e.a.sy;
-      const bx = e.b.sx;
-      const by = e.b.sy;
-      const linked = hover && (e.a === hover || e.b === hover);
+      const cluster = clusters[e.cluster];
+      const a = this._endpoint(e.a, cluster);
+      const b = this._endpoint(e.b, cluster);
+      const linked =
+        hover &&
+        ((e.a !== "center" && e.a === hover) || (e.b !== "center" && e.b === hover));
       const same = hoverCluster === e.cluster;
       ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
       if (linked) {
         ctx.strokeStyle = "rgba(70, 70, 82, 0.55)";
-        ctx.lineWidth = 1.15;
+        ctx.lineWidth = 1.05;
       } else if (same) {
-        ctx.strokeStyle = "rgba(90, 90, 102, 0.30)";
-        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = "rgba(90, 90, 102, 0.28)";
+        ctx.lineWidth = 0.7;
       } else {
-        ctx.strokeStyle = "rgba(110, 110, 122, 0.22)";
-        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = "rgba(110, 110, 122, 0.20)";
+        ctx.lineWidth = 0.65;
       }
       ctx.stroke();
     }
   }
 
-  _drawDustEdges(ctx) {
-    ctx.strokeStyle = "rgba(120, 120, 132, 0.14)";
-    ctx.lineWidth = 0.6;
-    for (const [i, j] of this.layout.dustEdges) {
-      const a = this.layout.dust[i];
-      const b = this.layout.dust[j];
-      ctx.beginPath();
-      ctx.moveTo(a.sx, a.sy);
-      ctx.lineTo(b.sx, b.sy);
-      ctx.stroke();
-    }
-  }
-
   _drawDust(ctx) {
-    ctx.fillStyle = "rgba(110, 110, 120, 0.45)";
+    ctx.fillStyle = "rgba(110, 110, 120, 0.35)";
     for (const d of this.layout.dust) {
       ctx.beginPath();
       ctx.arc(d.sx, d.sy, d.size, 0, Math.PI * 2);
@@ -244,79 +237,80 @@ export class Galaxy {
     }
   }
 
-  _drawMarkers(ctx) {
-    ctx.lineWidth = 1.15;
-    for (const m of this.layout.markers) {
-      ctx.beginPath();
-      ctx.arc(m.sx, m.sy, m.radius, 0, Math.PI * 2);
-      ctx.strokeStyle = m.color;
-      ctx.globalAlpha = 0.55;
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
-
   _drawNodes(ctx) {
     const nodes = this.layout.nodes;
-    // Pass 1: soft halos behind featured / accent nodes.
     for (const n of nodes) {
       if (!n.halo) continue;
       ctx.beginPath();
-      ctx.arc(n.sx, n.sy, n.size + 4.5, 0, Math.PI * 2);
+      ctx.arc(n.sx, n.sy, n.size + 4.2, 0, Math.PI * 2);
       ctx.strokeStyle = n.halo;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.15;
       ctx.stroke();
     }
-    // Pass 2: regular nodes (no icon) so icons sit on top.
     for (const n of nodes) {
-      if (n.icon) continue;
       ctx.beginPath();
       ctx.arc(n.sx, n.sy, n.size, 0, Math.PI * 2);
       ctx.fillStyle = n.color;
       ctx.fill();
     }
-    // Pass 3: icon / monogram nodes.
-    for (const n of nodes) {
-      if (!n.icon) continue;
-      this._drawIconNode(ctx, n);
-    }
-  }
-
-  _drawIconNode(ctx, n) {
-    const r = n.size;
-    const color = providerColor(n.model.provider);
-    ctx.beginPath();
-    ctx.arc(n.sx, n.sy, r + 1.1, 0, Math.PI * 2);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(20,20,28,0.10)";
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(n.sx, n.sy, r - 0.4, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${Math.max(8, r * 0.95)}px "Plus Jakarta Sans", ui-sans-serif, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(n.monogram, n.sx, n.sy + 0.3);
   }
 
   _drawHover(ctx, n) {
     ctx.beginPath();
-    ctx.arc(n.sx, n.sy, n.size + 5, 0, Math.PI * 2);
+    ctx.arc(n.sx, n.sy, n.size + 4.5, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(30, 30, 36, 0.55)";
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
-    // Re-draw the node on top of its highlight so the ring feels attached.
-    if (n.icon) this._drawIconNode(ctx, n);
-    else {
+    ctx.beginPath();
+    ctx.arc(n.sx, n.sy, n.size + 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = n.color;
+    ctx.fill();
+  }
+
+  _spawnTwinkles(dt) {
+    // Sparse: about 2.2 new flashes per second, 1–2 visible at once.
+    this._twinkleAcc += dt * 2.2;
+    const nodes = this.layout.nodes;
+    if (!nodes.length) return;
+    while (this._twinkleAcc >= 1) {
+      this._twinkleAcc -= 1;
+      if (this.twinkles.length >= 3) continue;
+      const node = nodes[(Math.random() * nodes.length) | 0];
+      if (this.twinkles.some((t) => t.node === node)) continue;
+      this.twinkles.push({
+        node,
+        age: 0,
+        duration: 0.35 + Math.random() * 0.4,
+        peak: 0.55 + Math.random() * 0.35,
+      });
+    }
+  }
+
+  _advanceTwinkles(dt) {
+    for (const tw of this.twinkles) tw.age += dt;
+    this.twinkles = this.twinkles.filter((tw) => tw.age < tw.duration);
+  }
+
+  _drawTwinkles() {
+    const ctx = this.fxCtx;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, this.width, this.height);
+    for (const tw of this.twinkles) {
+      const u = tw.age / tw.duration;
+      const pulse = Math.sin(u * Math.PI) * tw.peak;
+      const n = tw.node;
+      const r = n.size + 3 + pulse * 8;
+      const g = ctx.createRadialGradient(n.sx, n.sy, 0, n.sx, n.sy, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.95 * pulse})`);
+      g.addColorStop(0.35, `rgba(255,255,255,${0.40 * pulse})`);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(n.sx, n.sy, n.size + 0.6, 0, Math.PI * 2);
-      ctx.fillStyle = n.color;
+      ctx.arc(n.sx, n.sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${0.55 + 0.45 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(n.sx, n.sy, n.size + pulse * 1.15, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -325,17 +319,14 @@ export class Galaxy {
     const rect = this.canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
-    const hit = this._hitTest(x, y);
-    this._setHover(hit);
+    this._setHover(this._hitTest(x, y));
   }
 
   _hitTest(x, y) {
     let best = null;
-    let bestD = 14;
+    let bestD = 12;
     for (const n of this.layout.nodes) {
-      const dx = n.sx - x;
-      const dy = n.sy - y;
-      const d = Math.hypot(dx, dy);
+      const d = Math.hypot(n.sx - x, n.sy - y);
       const thresh = Math.max(bestD, n.size + 8);
       if (d <= thresh && (!best || d < bestD)) {
         best = n;
@@ -365,7 +356,7 @@ export function formatTokens(n) {
   for (const [div, suffix] of units) {
     if (n >= div) {
       const v = n / div;
-      const digits = v >= 100 ? 0 : v >= 10 ? 1 : 1;
+      const digits = v >= 10 ? 1 : 1;
       const s = v.toFixed(digits).replace(/\.0$/, "");
       return s + suffix;
     }
