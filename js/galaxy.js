@@ -1,7 +1,7 @@
 /**
  * Canvas 2D galaxy renderer.
  * Main canvas: rings, starburst clusters, spokes, nodes, hit-testing, orbit.
- * Effects canvas: colored halo + water-ripple flashes (pointer-events: none).
+ * Effects canvas: occasional single colored ring flashes (pointer-events: none).
  */
 
 import {
@@ -268,7 +268,7 @@ export class Galaxy {
   }
 
   _spawnTwinkles(dt) {
-    // Sparse: ~0.85 new ripples per second, usually 1–2 on screen.
+    // Sparse: ~0.85 new rings per second, usually 1–2 on screen.
     this._twinkleAcc += dt * 0.85;
     const nodes = this.layout.nodes;
     if (!nodes.length) return;
@@ -282,7 +282,7 @@ export class Galaxy {
   }
 
   /**
-   * Seed mid-life ripples so a still (or ?ripple=1) can show the effect.
+   * Seed mid-life rings so a still (or ?ripple=1) can show the effect.
    * Default animation stays sparse; this is only for demo / captures.
    */
   seedRipples(count = 3, ages = [0.5, 0.5, 0.5]) {
@@ -365,23 +365,27 @@ export class Galaxy {
     const y = n.sy;
     const [r, g, b] = tw.color;
     const u = Math.max(0, Math.min(1, tw.age / tw.duration));
-    // One tight colored halo only — a modest bloom close to the star, then fade.
-    const pulse = Math.sin(u * Math.PI) * tw.peak;
+    // One thin colored ring — hollow center, slight expand, then fade.
+    const pulse = Math.sin(u * Math.PI);
     if (pulse <= 0.02) return;
-    const haloR = n.size + 6 + pulse * 11;
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, haloR);
-    glow.addColorStop(0, `rgba(255,255,255,${0.55 * pulse})`);
-    glow.addColorStop(0.22, `rgba(${r},${g},${b},${0.8 * pulse})`);
-    glow.addColorStop(0.62, `rgba(${r},${g},${b},${0.32 * pulse})`);
-    glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
-    ctx.fillStyle = glow;
+    // Mid-life radius ≈ 14px (OpenRouter crop); slight expand over the life.
+    // Peak alpha stays modest so the stroke stays a light ring, not a heavy ink circle.
+    const alpha = pulse * (0.42 + tw.peak * 0.16);
+    const radius = n.size + 9.4 + u * 3.8;
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = `rgba(${r},${g},${b},${alpha * 0.16})`;
+    ctx.lineWidth = 2.15;
     ctx.beginPath();
-    ctx.arc(x, y, haloR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = `rgba(${r},${g},${b},${0.8 * pulse})`;
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(x, y, n.size + 0.6 + pulse * 1.1, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   _pointer(clientX, clientY) {

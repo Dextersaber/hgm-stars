@@ -20,10 +20,10 @@ Then visit [http://localhost:4173](http://localhost:4173).
 
 - Models are grouped **by lab** (one firework burst per provider). Larger labs get denser, bigger bursts.
 - Hover a star to inspect a model (provider, slug, 7-day rank and token volume, output modalities).
-- Use the **II / play** control in the upper right — or the space bar — to pause and resume the orbit (and the occasional colored halo).
+- Use the **II / play** control in the upper right — or the space bar — to pause and resume the orbit (and the occasional colored ring flash).
 - Click **探索星图** to jump the card across the most-used models.
 
-Query flags for captures: `?paused=1`, `?hover=openai/gpt-6-luna`, `?ripple=1` (seed mid-life colored halos; default playback stays sparse).
+Query flags for captures: `?paused=1`, `?hover=openai/gpt-6-luna`, `?ripple=1` (seed mid-life colored rings; default playback stays sparse).
 
 ## Data
 
@@ -42,7 +42,7 @@ If a model has no public volume in that window, the tooltip shows “No public v
 
 ## Stack
 
-Static HTML/CSS + vanilla JavaScript. The galaxy itself is drawn with the **HTML Canvas 2D API** (`CanvasRenderingContext2D`): rings, starburst spokes, nodes, hit-testing, and the slow orbit. A second, non-interactive canvas paints occasional tight colored halos around a star (a single soft glow, not stacked rings). Lab brand badges (and the hero, tooltip, and play/pause control) are DOM overlays, not canvas drawings.
+Static HTML/CSS + vanilla JavaScript. The galaxy itself is drawn with the **HTML Canvas 2D API** (`CanvasRenderingContext2D`): rings, starburst spokes, nodes, hit-testing, and the slow orbit. A second, non-interactive canvas paints an occasional thin colored ring around a star (a single stroke, hollow in the middle — not a filled glow and not stacked ripples). Lab brand badges (and the hero, tooltip, and play/pause control) are DOM overlays, not canvas drawings.
 
 Brand marks are cached locally under `icons/brands/` from public sources (Simple Icons, Wikimedia Commons, official favicons / GitHub avatars). They are used only to identify labs. Refresh them with `python3 scripts/fetch-icons.py` (plus a few Wikimedia downloads in that folder's history).
 
