@@ -1,7 +1,7 @@
 /**
  * Canvas 2D galaxy renderer.
  * Main canvas: rings, starburst clusters, spokes, nodes, hit-testing, orbit.
- * Effects canvas: occasional random twinkles (pointer-events: none).
+ * Effects canvas: colored halo + water-ripple flashes (pointer-events: none).
  */
 
 import {
@@ -268,8 +268,8 @@ export class Galaxy {
   }
 
   _spawnTwinkles(dt) {
-    // Sparse: about 2.2 new flashes per second, 1–2 visible at once.
-    this._twinkleAcc += dt * 2.2;
+    // Sparse: ~0.85 new ripples per second, usually 1–2 on screen.
+    this._twinkleAcc += dt * 0.85;
     const nodes = this.layout.nodes;
     if (!nodes.length) return;
     while (this._twinkleAcc >= 1) {
@@ -277,13 +277,74 @@ export class Galaxy {
       if (this.twinkles.length >= 3) continue;
       const node = nodes[(Math.random() * nodes.length) | 0];
       if (this.twinkles.some((t) => t.node === node)) continue;
-      this.twinkles.push({
-        node,
-        age: 0,
-        duration: 0.35 + Math.random() * 0.4,
-        peak: 0.55 + Math.random() * 0.35,
-      });
+      this.twinkles.push(this._makeRipple(node, 0));
     }
+  }
+
+  /**
+   * Seed mid-life ripples so a still (or ?ripple=1) can show the effect.
+   * Default animation stays sparse; this is only for demo / captures.
+   */
+  seedRipples(count = 3, ages = [0.28, 0.46, 0.62]) {
+    const nodes = this.layout.nodes;
+    if (!nodes.length) return;
+    const preferred = nodes.filter((n) => !isGrayish(parseRgb(n.color)));
+    const pool = preferred.length >= count ? preferred : nodes;
+    const picks = [];
+    const usedClusters = new Set();
+    // Spread across labs when possible.
+    for (const n of shuffle(pool)) {
+      if (picks.length >= count) break;
+      if (usedClusters.has(n.cluster) && picks.length < count - 1 && pool.length > count) continue;
+      if (picks.includes(n)) continue;
+      picks.push(n);
+      usedClusters.add(n.cluster);
+    }
+    while (picks.length < Math.min(count, nodes.length)) {
+      const n = nodes[(Math.random() * nodes.length) | 0];
+      if (!picks.includes(n)) picks.push(n);
+    }
+    this.twinkles = picks.slice(0, count).map((node, i) => {
+      const duration = 1.85;
+      const tw = this._makeRipple(node, (ages[i] ?? 0.5) * duration);
+      tw.duration = duration;
+      return tw;
+    });
+  }
+
+  _makeRipple(node, age = 0) {
+    const rings = Math.random() < 0.7 ? 2 : 1;
+    return {
+      node,
+      age,
+      duration: 1.55 + Math.random() * 0.7,
+      color: this._rippleRgb(node),
+      maxRadius: 34 + node.size * 8 + Math.random() * 12,
+      rings,
+      ringDelay: 0.2 + Math.random() * 0.08,
+      peak: 0.62 + Math.random() * 0.18,
+    };
+  }
+
+  _rippleRgb(node) {
+    const own = parseRgb(node.color);
+    if (own && !isGrayish(own)) return soften(own);
+    const cluster = this.layout.clusters[node.cluster];
+    const tint = cluster && TINT_RGB[cluster.tint];
+    if (tint && cluster.tint !== "gray") return soften(tint);
+    // Gray labs still get a quiet chromatic ripple, stable per node.
+    const palette = [
+      [123, 108, 184],
+      [208, 138, 72],
+      [78, 160, 122],
+      [91, 127, 190],
+      [79, 154, 154],
+      [176, 112, 150],
+    ];
+    let h = 0;
+    const id = node.model?.id || "";
+    for (let i = 0; i < id.length; i++) h = (h * 33 + id.charCodeAt(i)) >>> 0;
+    return palette[h % palette.length];
   }
 
   _advanceTwinkles(dt) {
@@ -295,23 +356,49 @@ export class Galaxy {
     const ctx = this.fxCtx;
     if (!ctx) return;
     ctx.clearRect(0, 0, this.width, this.height);
-    for (const tw of this.twinkles) {
-      const u = tw.age / tw.duration;
-      const pulse = Math.sin(u * Math.PI) * tw.peak;
-      const n = tw.node;
-      const r = n.size + 3 + pulse * 8;
-      const g = ctx.createRadialGradient(n.sx, n.sy, 0, n.sx, n.sy, r);
-      g.addColorStop(0, `rgba(255,255,255,${0.95 * pulse})`);
-      g.addColorStop(0.35, `rgba(255,255,255,${0.40 * pulse})`);
-      g.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = g;
+    for (const tw of this.twinkles) this._drawRipple(ctx, tw);
+  }
+
+  _drawRipple(ctx, tw) {
+    const n = tw.node;
+    const x = n.sx;
+    const y = n.sy;
+    const [r, g, b] = tw.color;
+    const u = Math.max(0, Math.min(1, tw.age / tw.duration));
+    // Halo blooms early, then recedes while the rings keep traveling.
+    const haloT = Math.max(0, Math.min(1, tw.age / (tw.duration * 0.6)));
+    const haloPulse = Math.sin(Math.min(1, haloT) * Math.PI) * tw.peak;
+    if (haloPulse > 0.02) {
+      const haloR = n.size + 10 + haloPulse * 20;
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+      glow.addColorStop(0, `rgba(255,255,255,${0.50 * haloPulse})`);
+      glow.addColorStop(0.18, `rgba(${r},${g},${b},${0.62 * haloPulse})`);
+      glow.addColorStop(0.48, `rgba(${r},${g},${b},${0.28 * haloPulse})`);
+      glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(n.sx, n.sy, r, 0, Math.PI * 2);
+      ctx.arc(x, y, haloR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = `rgba(255,255,255,${0.55 + 0.45 * pulse})`;
+      // Soft colored core on the star itself.
+      ctx.fillStyle = `rgba(${r},${g},${b},${0.72 * haloPulse})`;
       ctx.beginPath();
-      ctx.arc(n.sx, n.sy, n.size + pulse * 1.15, 0, Math.PI * 2);
+      ctx.arc(x, y, n.size + 1.2 + haloPulse * 1.6, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    const ringCount = tw.rings || 1;
+    for (let i = 0; i < ringCount; i++) {
+      const delay = i * (tw.ringDelay || 0.22);
+      const local = (tw.age - delay) / (tw.duration - delay);
+      if (local <= 0 || local >= 1) continue;
+      const tt = easeOutCubic(local);
+      const radius = n.size + 4 + tt * tw.maxRadius;
+      const fade = Math.pow(1 - local, 1.05);
+      const alpha = fade * tw.peak * (i === 0 ? 0.95 : 0.7);
+      const width = (3.6 - tt * 1.5) * (i === 0 ? 1 : 0.88);
+      // Wide wash + a slightly crisper mid-line so the ripple reads on white.
+      drawSoftRing(ctx, x, y, radius, width * 2.1, r, g, b, alpha * 0.42);
+      drawSoftRing(ctx, x, y, radius, width * 0.85, r, g, b, alpha);
     }
   }
 
@@ -343,6 +430,69 @@ export class Galaxy {
     else this.canvas.classList.remove("is-hot");
     if (prev !== node) this.onHover(node || null);
   }
+}
+
+
+const TINT_RGB = {
+  gray: [123, 108, 184],
+  purple: [123, 108, 184],
+  orange: [208, 138, 72],
+  green: [78, 160, 122],
+  blue: [91, 127, 190],
+  teal: [79, 154, 154],
+};
+
+function parseRgb(color) {
+  if (!color || typeof color !== "string") return null;
+  if (color[0] === "#") {
+    let h = color.slice(1);
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    if (h.length !== 6) return null;
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const m = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  return m ? [+m[1], +m[2], +m[3]] : null;
+}
+
+function isGrayish(rgb) {
+  if (!rgb) return true;
+  return Math.max(...rgb) - Math.min(...rgb) < 18;
+}
+
+function soften(rgb) {
+  // Keep chroma (light backgrounds wash out pale tints) but avoid neon.
+  const avg = (rgb[0] + rgb[1] + rgb[2]) / 3;
+  return rgb.map((c) => Math.round(Math.max(0, Math.min(255, avg + (c - avg) * 1.12))));
+}
+
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function shuffle(list) {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    const tmp = a[i];
+    a[i] = a[j];
+    a[j] = tmp;
+  }
+  return a;
+}
+
+function drawSoftRing(ctx, x, y, radius, width, r, g, b, alpha) {
+  if (radius <= 0 || alpha <= 0.01) return;
+  const inner = Math.max(0, radius - width);
+  const outer = radius + width;
+  const grad = ctx.createRadialGradient(x, y, inner, x, y, outer);
+  grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
+  grad.addColorStop(0.42, `rgba(${r},${g},${b},${alpha})`);
+  grad.addColorStop(0.58, `rgba(${r},${g},${b},${alpha})`);
+  grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, outer, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 export function formatTokens(n) {

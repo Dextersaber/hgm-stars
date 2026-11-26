@@ -106,6 +106,18 @@ window.__galaxy = galaxy;
 syncPauseButton();
 galaxy.start();
 
+// ?ripple=1 seeds mid-life colored halo ripples so captures can show the effect.
+// Default animation stays sparse. Combine with ?paused=1 to freeze them.
+if (params.has("ripple") || params.get("demo") === "ripple") {
+  const count = Math.max(1, Math.min(6, Number(params.get("ripple")) || 3));
+  requestAnimationFrame(() => {
+    galaxy.seedRipples(count);
+    galaxy._draw();
+    galaxy._drawTwinkles();
+    galaxy.onFrame(galaxy);
+  });
+}
+
 if (params.get("hover")) {
   const id = params.get("hover");
   requestAnimationFrame(() => {
