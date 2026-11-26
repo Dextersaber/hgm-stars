@@ -285,11 +285,16 @@ export class Galaxy {
    * Seed mid-life ripples so a still (or ?ripple=1) can show the effect.
    * Default animation stays sparse; this is only for demo / captures.
    */
-  seedRipples(count = 3, ages = [0.28, 0.46, 0.62]) {
+  seedRipples(count = 3, ages = [0.5, 0.5, 0.5]) {
     const nodes = this.layout.nodes;
     if (!nodes.length) return;
-    const preferred = nodes.filter((n) => !isGrayish(parseRgb(n.color)));
-    const pool = preferred.length >= count ? preferred : nodes;
+    const preferred = nodes.filter((n) => {
+      const away = Math.hypot(n.lx, n.ly) > 0.028; // not under the 28px lab badge
+      const colorful = !isGrayish(parseRgb(n.color));
+      return away && colorful;
+    });
+    const fallback = nodes.filter((n) => Math.hypot(n.lx, n.ly) > 0.028);
+    const pool = preferred.length >= count ? preferred : (fallback.length >= count ? fallback : nodes);
     const picks = [];
     const usedClusters = new Set();
     // Spread across labs when possible.
@@ -305,24 +310,19 @@ export class Galaxy {
       if (!picks.includes(n)) picks.push(n);
     }
     this.twinkles = picks.slice(0, count).map((node, i) => {
-      const duration = 1.85;
-      const tw = this._makeRipple(node, (ages[i] ?? 0.5) * duration);
-      tw.duration = duration;
+      const tw = this._makeRipple(node);
+      tw.age = (ages[i] ?? 0.5) * tw.duration;
       return tw;
     });
   }
 
   _makeRipple(node, age = 0) {
-    const rings = Math.random() < 0.7 ? 2 : 1;
     return {
       node,
       age,
-      duration: 1.55 + Math.random() * 0.7,
+      duration: 0.7 + Math.random() * 0.3,
       color: this._rippleRgb(node),
-      maxRadius: 34 + node.size * 8 + Math.random() * 12,
-      rings,
-      ringDelay: 0.2 + Math.random() * 0.08,
-      peak: 0.62 + Math.random() * 0.18,
+      peak: 0.7 + Math.random() * 0.15,
     };
   }
 
@@ -365,41 +365,23 @@ export class Galaxy {
     const y = n.sy;
     const [r, g, b] = tw.color;
     const u = Math.max(0, Math.min(1, tw.age / tw.duration));
-    // Halo blooms early, then recedes while the rings keep traveling.
-    const haloT = Math.max(0, Math.min(1, tw.age / (tw.duration * 0.6)));
-    const haloPulse = Math.sin(Math.min(1, haloT) * Math.PI) * tw.peak;
-    if (haloPulse > 0.02) {
-      const haloR = n.size + 10 + haloPulse * 20;
-      const glow = ctx.createRadialGradient(x, y, 0, x, y, haloR);
-      glow.addColorStop(0, `rgba(255,255,255,${0.50 * haloPulse})`);
-      glow.addColorStop(0.18, `rgba(${r},${g},${b},${0.62 * haloPulse})`);
-      glow.addColorStop(0.48, `rgba(${r},${g},${b},${0.28 * haloPulse})`);
-      glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(x, y, haloR, 0, Math.PI * 2);
-      ctx.fill();
-      // Soft colored core on the star itself.
-      ctx.fillStyle = `rgba(${r},${g},${b},${0.72 * haloPulse})`;
-      ctx.beginPath();
-      ctx.arc(x, y, n.size + 1.2 + haloPulse * 1.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const ringCount = tw.rings || 1;
-    for (let i = 0; i < ringCount; i++) {
-      const delay = i * (tw.ringDelay || 0.22);
-      const local = (tw.age - delay) / (tw.duration - delay);
-      if (local <= 0 || local >= 1) continue;
-      const tt = easeOutCubic(local);
-      const radius = n.size + 4 + tt * tw.maxRadius;
-      const fade = Math.pow(1 - local, 1.05);
-      const alpha = fade * tw.peak * (i === 0 ? 0.95 : 0.7);
-      const width = (3.6 - tt * 1.5) * (i === 0 ? 1 : 0.88);
-      // Wide wash + a slightly crisper mid-line so the ripple reads on white.
-      drawSoftRing(ctx, x, y, radius, width * 2.1, r, g, b, alpha * 0.42);
-      drawSoftRing(ctx, x, y, radius, width * 0.85, r, g, b, alpha);
-    }
+    // One tight colored halo only — a modest bloom close to the star, then fade.
+    const pulse = Math.sin(u * Math.PI) * tw.peak;
+    if (pulse <= 0.02) return;
+    const haloR = n.size + 6 + pulse * 11;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, haloR);
+    glow.addColorStop(0, `rgba(255,255,255,${0.55 * pulse})`);
+    glow.addColorStop(0.22, `rgba(${r},${g},${b},${0.8 * pulse})`);
+    glow.addColorStop(0.62, `rgba(${r},${g},${b},${0.32 * pulse})`);
+    glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, haloR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(${r},${g},${b},${0.8 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(x, y, n.size + 0.6 + pulse * 1.1, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   _pointer(clientX, clientY) {
@@ -465,10 +447,6 @@ function soften(rgb) {
   return rgb.map((c) => Math.round(Math.max(0, Math.min(255, avg + (c - avg) * 1.12))));
 }
 
-function easeOutCubic(t) {
-  return 1 - Math.pow(1 - t, 3);
-}
-
 function shuffle(list) {
   const a = list.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -478,21 +456,6 @@ function shuffle(list) {
     a[j] = tmp;
   }
   return a;
-}
-
-function drawSoftRing(ctx, x, y, radius, width, r, g, b, alpha) {
-  if (radius <= 0 || alpha <= 0.01) return;
-  const inner = Math.max(0, radius - width);
-  const outer = radius + width;
-  const grad = ctx.createRadialGradient(x, y, inner, x, y, outer);
-  grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
-  grad.addColorStop(0.42, `rgba(${r},${g},${b},${alpha})`);
-  grad.addColorStop(0.58, `rgba(${r},${g},${b},${alpha})`);
-  grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(x, y, outer, 0, Math.PI * 2);
-  ctx.fill();
 }
 
 export function formatTokens(n) {

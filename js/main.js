@@ -109,7 +109,9 @@ galaxy.start();
 // ?ripple=1 seeds mid-life colored halo ripples so captures can show the effect.
 // Default animation stays sparse. Combine with ?paused=1 to freeze them.
 if (params.has("ripple") || params.get("demo") === "ripple") {
-  const count = Math.max(1, Math.min(6, Number(params.get("ripple")) || 3));
+  // ?ripple or ?ripple=1 turns the demo on (3 halos). A value >= 2 sets the count.
+  const raw = Number(params.get("ripple"));
+  const count = Number.isFinite(raw) && raw >= 2 ? Math.min(6, raw) : 3;
   requestAnimationFrame(() => {
     galaxy.seedRipples(count);
     galaxy._draw();
