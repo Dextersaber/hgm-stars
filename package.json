@@ -1,0 +1,11 @@
+{
+  "name": "hgm-stars",
+  "private": true,
+  "version": "1.0.0",
+  "description": "星辰大海 — a canvas 2D model-galaxy visualization",
+  "scripts": {
+    "start": "python3 -m http.server 4173",
+    "preview": "python3 -m http.server 4173",
+    "snapshot": "python3 scripts/snapshot.py"
+  }
+}
