@@ -2,7 +2,8 @@
  * Center-piece 3D point sphere (Canvas 2D).
  * Ported from the user's RENDERER/CAMERA/POINT/FIREWORK demo (no jQuery).
  * Auto-rotates so motion is obvious even when the mouse is still.
- * Drawn into a small layer at the galaxy disc center — not a full-page black field.
+ * Drawn into a small transparent layer at the galaxy disc center.
+ * No dark disc: lattice and fireworks sit on the light galaxy map.
  */
 
 const AUXILIARY_LINE_COUNT = 16;
@@ -80,7 +81,13 @@ class Body {
   axis2D() {
     const p = this.camera.getCompensatedParameters(this);
     if (!p) return null;
-    p.color = `hsl(${this.hue}, 80%, ${p.luminance}%)`;
+    // Original luminance was tuned for a black field (high % = near/bright).
+    // On the light map, near points must be darker teal or they wash out to white.
+    const t = Math.max(0, Math.min(1, (p.luminance - 40) / 40));
+    const sat = 72 + t * 18;
+    const light = 50 - t * 18; // back ~50%, front ~32%
+    const alpha = 0.42 + t * 0.58;
+    p.color = `hsla(${this.hue}, ${sat}%, ${light}%, ${alpha})`;
     return p;
   }
 }
@@ -210,10 +217,8 @@ export class CenterSphere {
   constructor(options) {
     this.layer = options.layer;
     this.isDragging = options.isDragging || (() => false);
-    this.disc = this.layer.querySelector(".sphere-disc");
     this.trail = this.layer.querySelector(".sphere-trail");
     this.fore = this.layer.querySelector(".sphere-points");
-    this.discCtx = this.disc.getContext("2d", { alpha: true });
     this.trailCtx = this.trail.getContext("2d", { alpha: true });
     this.foreCtx = this.fore.getContext("2d", { alpha: true });
 
@@ -285,7 +290,6 @@ export class CenterSphere {
     this.width = size;
     this.height = size;
     for (const [canvas, ctx] of [
-      [this.disc, this.discCtx],
       [this.trail, this.trailCtx],
       [this.fore, this.foreCtx],
     ]) {
@@ -298,29 +302,12 @@ export class CenterSphere {
     this.scatterRadius = this.visualRadius * (-CAMERA_Z) / FOCUS_DISTANCE;
     // Match the reference's small sparse dots (front ≈ 1.7% of sphere radius).
     const frontScale = FOCUS_DISTANCE / (-CAMERA_Z - this.scatterRadius);
-    this.pointRadius = (this.visualRadius * 0.017) / frontScale;
+    this.pointRadius = (this.visualRadius * 0.020) / frontScale;
     this.fireworkRadius = (this.visualRadius * 0.032) / frontScale;
     this.particleRadius = (this.visualRadius * 0.014) / frontScale;
     this.camera.z = CAMERA_Z;
     this._rebuildPoints();
-    this._drawDisc();
     this.trailCtx.clearRect(0, 0, this.width, this.height);
-  }
-
-  _drawDisc() {
-    const ctx = this.discCtx;
-    const cx = this.width / 2;
-    const cy = this.height / 2;
-    const r = this.visualRadius * 1.18;
-    ctx.clearRect(0, 0, this.width, this.height);
-    const g = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
-    g.addColorStop(0, "rgba(0, 0, 0, 0.96)");
-    g.addColorStop(0.48, "rgba(0, 0, 0, 0.90)");
-    g.addColorStop(0.7, "rgba(0, 0, 0, 0.58)");
-    g.addColorStop(0.84, "rgba(0, 0, 0, 0.22)");
-    g.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, this.width, this.height);
   }
 
   _pointerMove(e) {
@@ -419,18 +406,15 @@ export class CenterSphere {
     }
 
     const ctxT = this.trailCtx;
-    const cx = w / 2;
-    const cy = h / 2;
+    // Punch existing pixels' alpha only — leaves colorful streaks, no dark blotch.
     ctxT.save();
-    ctxT.beginPath();
-    ctxT.arc(cx, cy, this.visualRadius * 1.28, 0, Math.PI * 2);
-    ctxT.clip();
-    ctxT.fillStyle = "rgba(0, 0, 0, 0.12)";
+    ctxT.globalCompositeOperation = "destination-out";
+    ctxT.fillStyle = "rgba(0, 0, 0, 0.14)";
     ctxT.fillRect(0, 0, w, h);
+    ctxT.restore();
     for (let i = this.fireworks.length - 1; i >= 0; i--) {
       if (!this.fireworks[i].render(ctxT)) this.fireworks.splice(i, 1);
     }
-    ctxT.restore();
 
     if (--this.fireworkInterval <= 0) {
       this.fireworks.push(new Firework(this, this.camera));
