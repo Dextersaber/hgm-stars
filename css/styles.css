@@ -66,6 +66,32 @@ body.is-dragging-galaxy {
   pointer-events: none;
 }
 
+.sphere-layer {
+  position: fixed;
+  top: 50%;
+  left: 54%;
+  width: 200px;
+  height: 200px;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.sphere-layer canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Soften the trail disc so the 0.12 black fade doesn't stamp a hard circle. */
+.sphere-layer .sphere-trail {
+  -webkit-mask-image: radial-gradient(circle at center, #000 52%, rgba(0, 0, 0, 0.65) 70%, transparent 84%);
+  mask-image: radial-gradient(circle at center, #000 52%, rgba(0, 0, 0, 0.65) 70%, transparent 84%);
+}
+
 .lab-badges {
   position: fixed;
   inset: 0;

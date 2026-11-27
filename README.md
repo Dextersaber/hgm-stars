@@ -20,11 +20,12 @@ Then visit [http://localhost:4173](http://localhost:4173).
 
 - Models are grouped **by lab** (one firework burst per provider). Larger labs get denser, bigger bursts.
 - Hover a star to inspect a model (provider, slug, 7-day rank and token volume, output modalities).
+- A cyan point-sphere sits in the empty middle of the disc: it steadily rotates and occasionally sends out a colorful comet / firework. The rest of the page stays the light galaxy map.
 - Drag the canvas (left mouse button, or touch) to **rotate** the map: horizontal drag spins it, vertical drag tilts it. The gentle auto-orbit continues from the new angle.
 - Use the **II / play** control in the upper right — or the space bar — to pause and resume the orbit (and the colored ring flashes).
 - Click **探索星图** to jump the card across the most-used models.
 
-Query flags for captures: `?paused=1`, `?hover=openai/gpt-6-luna`, `?ripple=1` (seed mid-life colored rings so a still can catch several at once), `?yaw=` and `?pitch=` (view angles in radians).
+Query flags for captures: `?paused=1`, `?hover=openai/gpt-6-luna`, `?ripple=1` (seed mid-life colored rings so a still can catch several at once), `?yaw=` and `?pitch=` (view angles in radians), `?firework=1` (seed mid-flight comets and a burst on the center sphere).
 
 ## Data
 

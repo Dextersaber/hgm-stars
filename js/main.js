@@ -1,8 +1,16 @@
 import { Galaxy, formatTokens } from "./galaxy.js";
+import { CenterSphere } from "./sphere.js";
 import { providerColor, monogram, canonicalLab } from "./layout.js";
 
 const canvas = document.getElementById("galaxy");
 const fxCanvas = document.getElementById("galaxy-fx");
+const sphereLayer = document.getElementById("sphere-layer");
+let galaxyRef = null;
+const sphere = new CenterSphere({
+  layer: sphereLayer,
+  isDragging: () => !!(galaxyRef && galaxyRef._dragging),
+});
+window.__sphere = sphere;
 const badgeLayer = document.getElementById("lab-badges");
 const tooltip = document.getElementById("tooltip");
 const tipIcon = document.getElementById("tip-icon");
@@ -96,12 +104,18 @@ const galaxy = new Galaxy(canvas, data, {
     }
     showTooltip(node);
   },
-  onFrame: syncBadges,
+  onFrame: (g) => {
+    syncBadges(g);
+    sphere.syncToGalaxy(g);
+  },
 });
 
 buildBadges(galaxy);
 canvas.setAttribute("aria-label", galaxy.ariaLabel());
 window.__galaxy = galaxy;
+galaxyRef = galaxy;
+sphere.syncToGalaxy(galaxy);
+sphere.start();
 
 const yawParam = params.has("yaw") ? Number(params.get("yaw")) : NaN;
 const pitchParam = params.has("pitch") ? Number(params.get("pitch")) : NaN;
@@ -127,6 +141,12 @@ if (params.has("ripple") || params.get("demo") === "ripple") {
     galaxy._drawTwinkles();
     galaxy.onFrame(galaxy);
   });
+}
+
+// ?firework=1 seeds mid-flight comets / a burst so a still can catch them.
+if (params.has("firework") || params.get("demo") === "firework") {
+  const kind = params.get("firework") === "burst" ? "burst" : params.get("firework") === "comet" ? "comet" : "both";
+  requestAnimationFrame(() => sphere.seedFirework(kind));
 }
 
 if (params.get("hover")) {
