@@ -59,7 +59,10 @@ export class Galaxy {
 
   setPaused(paused) {
     this.paused = paused;
-    if (!paused && this.running) this.lastTs = performance.now();
+    if (!paused && this.running) {
+      this.lastTs = performance.now();
+      if (this.twinkles.length === 0) this.primeTwinkles(6);
+    }
   }
 
   highlight(modelId) {
@@ -89,6 +92,7 @@ export class Galaxy {
     if (this.running) return;
     this.running = true;
     this.lastTs = performance.now();
+    if (!this.paused && this.twinkles.length === 0) this.primeTwinkles(6);
     const loop = (ts) => {
       if (!this.running) return;
       const dt = Math.min(0.064, (ts - this.lastTs) / 1000);
@@ -268,22 +272,52 @@ export class Galaxy {
   }
 
   _spawnTwinkles(dt) {
-    // Sparse: ~0.85 new rings per second, usually 1–2 on screen.
-    this._twinkleAcc += dt * 0.85;
-    const nodes = this.layout.nodes;
-    if (!nodes.length) return;
+    // About 5 new rings / sec, usually several on a desktop viewport, cap 12.
+    this._twinkleAcc += dt * 5;
+    if (!this.layout.nodes.length) return;
     while (this._twinkleAcc >= 1) {
       this._twinkleAcc -= 1;
-      if (this.twinkles.length >= 3) continue;
-      const node = nodes[(Math.random() * nodes.length) | 0];
-      if (this.twinkles.some((t) => t.node === node)) continue;
+      if (this.twinkles.length >= 12) continue;
+      const node = this._pickTwinkleNode();
+      if (!node) continue;
       this.twinkles.push(this._makeRipple(node, 0));
     }
   }
 
+  /** Prefer on-screen nodes away from lab badges so flashes are actually visible. */
+  _pickTwinkleNode() {
+    const nodes = this.layout.nodes;
+    const busy = new Set(this.twinkles.map((t) => t.node));
+    const padX = 36;
+    const padY = 36;
+    const onScreen = [];
+    const away = [];
+    const colorful = [];
+    for (const n of nodes) {
+      if (busy.has(n)) continue;
+      if (n.sx < padX || n.sx > this.width - padX || n.sy < padY || n.sy > this.height - padY) continue;
+      onScreen.push(n);
+      if (Math.hypot(n.lx, n.ly) <= 0.028) continue; // under the 28px lab badge
+      away.push(n);
+      if (!isGrayish(parseRgb(n.color))) colorful.push(n);
+    }
+    const pool = colorful.length >= 8 ? colorful : (away.length >= 8 ? away : (onScreen.length ? onScreen : nodes.filter((n) => !busy.has(n))));
+    if (!pool.length) return null;
+    return pool[(Math.random() * pool.length) | 0];
+  }
+
+  /**
+   * Start a few rings mid-flight so the galaxy is already twinkling on first look.
+   */
+  primeTwinkles(count = 6) {
+    if (this.paused) return;
+    const ages = [0.12, 0.28, 0.4, 0.52, 0.66, 0.8, 0.22, 0.58];
+    this.seedRipples(count, ages);
+  }
+
   /**
    * Seed mid-life rings so a still (or ?ripple=1) can show the effect.
-   * Default animation stays sparse; this is only for demo / captures.
+   * Also used to prime a few rings when ordinary playback starts.
    */
   seedRipples(count = 3, ages = [0.5, 0.5, 0.5]) {
     const nodes = this.layout.nodes;
@@ -320,9 +354,9 @@ export class Galaxy {
     return {
       node,
       age,
-      duration: 0.7 + Math.random() * 0.3,
+      duration: 1.15 + Math.random() * 0.45,
       color: this._rippleRgb(node),
-      peak: 0.7 + Math.random() * 0.15,
+      peak: 0.78 + Math.random() * 0.14,
     };
   }
 
@@ -370,7 +404,7 @@ export class Galaxy {
     if (pulse <= 0.02) return;
     // Mid-life radius ≈ 14px (OpenRouter crop); slight expand over the life.
     // Peak alpha stays modest so the stroke stays a light ring, not a heavy ink circle.
-    const alpha = pulse * (0.42 + tw.peak * 0.16);
+    const alpha = pulse * (0.55 + tw.peak * 0.22);
     const radius = n.size + 9.4 + u * 3.8;
     ctx.save();
     ctx.lineJoin = "round";

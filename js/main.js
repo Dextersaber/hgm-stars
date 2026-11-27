@@ -107,11 +107,11 @@ syncPauseButton();
 galaxy.start();
 
 // ?ripple=1 seeds mid-life colored rings so captures can show the effect.
-// Default animation stays sparse. Combine with ?paused=1 to freeze them.
+// Combine with ?paused=1 to freeze them. Ordinary playback already twinkles on its own.
 if (params.has("ripple") || params.get("demo") === "ripple") {
-  // ?ripple or ?ripple=1 turns the demo on (3 rings). A value >= 2 sets the count.
+  // ?ripple or ?ripple=1 turns the demo on (8 rings). A value >= 2 sets the count.
   const raw = Number(params.get("ripple"));
-  const count = Number.isFinite(raw) && raw >= 2 ? Math.min(6, raw) : 3;
+  const count = Number.isFinite(raw) && raw >= 2 ? Math.min(12, raw) : 8;
   requestAnimationFrame(() => {
     galaxy.seedRipples(count);
     galaxy._draw();
