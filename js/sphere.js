@@ -84,9 +84,9 @@ class Body {
     // Original luminance was tuned for a black field (high % = near/bright).
     // On the light map, near points must be darker teal or they wash out to white.
     const t = Math.max(0, Math.min(1, (p.luminance - 40) / 40));
-    const sat = 72 + t * 18;
-    const light = 50 - t * 18; // back ~50%, front ~32%
-    const alpha = 0.42 + t * 0.58;
+    const sat = 78 + t * 14;
+    const light = 46 - t * 12; // back ~46%, front ~34% — crimson, not pink or brown
+    const alpha = 0.52 + t * 0.48;
     p.color = `hsla(${this.hue}, ${sat}%, ${light}%, ${alpha})`;
     return p;
   }
@@ -94,7 +94,7 @@ class Body {
 
 class Point extends Body {
   constructor(camera, axis, radius) {
-    super(camera, axis.x, axis.y, axis.z, 180, radius);
+    super(camera, axis.x, axis.y, axis.z, 4, radius); // red lattice (hue 4), fireworks keep their own hues
   }
 
   render(ctx) {
