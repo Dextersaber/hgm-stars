@@ -1,6 +1,7 @@
 /**
  * Canvas 2D galaxy renderer.
  * Main canvas: rings, starburst clusters, spokes, nodes, hit-testing, orbit.
+ * Drag (left mouse / touch) yaws and pitches the view around the disc center.
  * Effects canvas: occasional single colored ring flashes (pointer-events: none).
  */
 
@@ -10,6 +11,18 @@ import {
   RING_RADII,
   labSummary,
 } from "./layout.js";
+
+/** Default tilt: cos(pitch) = ELLIPSE_ASPECT ≈ 0.42 (~65° from face-on). */
+const DEFAULT_PITCH = Math.acos(ELLIPSE_ASPECT);
+const PITCH_MIN = 0.22; // nearly face-on, aspect ≈ 0.98
+const PITCH_MAX = 1.35; // flatter than default, aspect ≈ 0.22
+const DRAG_THRESHOLD = 5;
+const YAW_PER_PX = 0.0055;
+const PITCH_PER_PX = 0.0042;
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
 
 export class Galaxy {
   constructor(canvas, data, options = {}) {
@@ -36,14 +49,31 @@ export class Galaxy {
     this._raf = 0;
     this.twinkles = [];
     this._twinkleAcc = 0;
+    this.viewYaw = 0;
+    this.viewPitch = DEFAULT_PITCH;
+    this._dragPointerId = null;
+    this._dragging = false;
+    this._dragMoved = false;
+    this._dragStartX = 0;
+    this._dragStartY = 0;
+    this._dragLastX = 0;
+    this._dragLastY = 0;
     this._onResize = () => this.resize();
-    this._onMove = (e) => this._pointer(e.clientX, e.clientY);
-    this._onLeave = () => this._setHover(null);
+    this._onPointerDown = (e) => this._pointerDown(e);
+    this._onPointerMove = (e) => this._pointerMove(e);
+    this._onPointerUp = (e) => this._pointerUp(e);
+    this._onLeave = () => {
+      if (!this._dragging) this._setHover(null);
+    };
+    this._onDragStart = (e) => e.preventDefault();
 
     window.addEventListener("resize", this._onResize);
-    canvas.addEventListener("pointermove", this._onMove);
-    canvas.addEventListener("pointerdown", this._onMove);
+    canvas.addEventListener("pointerdown", this._onPointerDown);
+    canvas.addEventListener("pointermove", this._onPointerMove);
+    canvas.addEventListener("pointerup", this._onPointerUp);
+    canvas.addEventListener("pointercancel", this._onPointerUp);
     canvas.addEventListener("pointerleave", this._onLeave);
+    canvas.addEventListener("dragstart", this._onDragStart);
 
     this.resize();
   }
@@ -52,9 +82,14 @@ export class Galaxy {
     this.running = false;
     cancelAnimationFrame(this._raf);
     window.removeEventListener("resize", this._onResize);
-    this.canvas.removeEventListener("pointermove", this._onMove);
-    this.canvas.removeEventListener("pointerdown", this._onMove);
+    this.canvas.removeEventListener("pointerdown", this._onPointerDown);
+    this.canvas.removeEventListener("pointermove", this._onPointerMove);
+    this.canvas.removeEventListener("pointerup", this._onPointerUp);
+    this.canvas.removeEventListener("pointercancel", this._onPointerUp);
     this.canvas.removeEventListener("pointerleave", this._onLeave);
+    this.canvas.removeEventListener("dragstart", this._onDragStart);
+    document.body.classList.remove("is-dragging-galaxy");
+    this.canvas.classList.remove("is-dragging");
   }
 
   setPaused(paused) {
@@ -135,28 +170,57 @@ export class Galaxy {
     }
   }
 
-  /** Project a point on the circular disc onto the screen's flattened ellipse. */
+  /** Current vertical squash from the view pitch (default = ELLIPSE_ASPECT). */
+  viewAspect() {
+    return Math.cos(this.viewPitch);
+  }
+
+  /**
+   * Project a point on the circular disc onto the screen.
+   * Yaw spins the disc in its plane; pitch tilts it (foreshortening the Y axis).
+   */
   discToScreen(discX, discY) {
+    const c = Math.cos(this.viewYaw);
+    const s = Math.sin(this.viewYaw);
+    const x = discX * c - discY * s;
+    const y = discX * s + discY * c;
     return {
-      x: this.cx + discX * this.scale,
-      y: this.cy + discY * ELLIPSE_ASPECT * this.scale,
+      x: this.cx + x * this.scale,
+      y: this.cy + y * this.viewAspect() * this.scale,
     };
+  }
+
+  /** Set the view orientation (radians). Omitted axes are left unchanged. */
+  setView(yaw, pitch) {
+    if (Number.isFinite(yaw)) this.viewYaw = yaw;
+    if (Number.isFinite(pitch)) this.viewPitch = clamp(pitch, PITCH_MIN, PITCH_MAX);
+    this._update(this.time);
+    if (this.ctx) {
+      this._draw();
+      this._drawTwinkles();
+      this.onFrame(this);
+    }
   }
 
   _update(t) {
     const clusters = this.layout.clusters;
+    const cosY = Math.cos(this.viewYaw);
+    const sinY = Math.sin(this.viewYaw);
     for (const c of clusters) {
       const ang = c.angle + c.speed * t;
       const center = this.discToScreen(c.ringRadius * Math.cos(ang), c.ringRadius * Math.sin(ang));
       c.sx = center.x;
       c.sy = center.y;
-      // Local firework coords stay isotropic (circular on screen), not disc-flattened.
+      // Local firework coords stay isotropic (circular on screen), not disc-flattened,
+      // but they spin with view yaw so the burst rotates with the map.
       for (const n of c.nodes) {
         const node = n.ref;
         const wobbleX = Math.sin(t * 0.35 + node.wobblePhase) * node.wobbleAmp;
         const wobbleY = Math.cos(t * 0.28 + node.wobblePhase) * node.wobbleAmp * 0.7;
-        node.sx = center.x + (node.lx + wobbleX) * this.scale;
-        node.sy = center.y + (node.ly + wobbleY) * this.scale;
+        const lx = node.lx + wobbleX;
+        const ly = node.ly + wobbleY;
+        node.sx = center.x + (lx * cosY - ly * sinY) * this.scale;
+        node.sy = center.y + (lx * sinY + ly * cosY) * this.scale;
       }
     }
 
@@ -188,7 +252,7 @@ export class Galaxy {
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * this.scale, r * ELLIPSE_ASPECT * this.scale, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, r * this.scale, r * this.viewAspect() * this.scale, 0, 0, Math.PI * 2);
       const alpha = i === 0 || i === rings.length - 1 ? 0.045 : 0.078;
       ctx.strokeStyle = `rgba(70, 70, 82, ${alpha})`;
       ctx.lineWidth = 1;
@@ -422,11 +486,77 @@ export class Galaxy {
     ctx.restore();
   }
 
-  _pointer(clientX, clientY) {
+  _canvasPoint(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  _pointer(clientX, clientY) {
+    const { x, y } = this._canvasPoint(clientX, clientY);
     this._setHover(this._hitTest(x, y));
+  }
+
+  _pointerDown(e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (this._dragPointerId !== null) return;
+    e.preventDefault();
+    this._dragPointerId = e.pointerId;
+    this._dragging = false;
+    this._dragMoved = false;
+    this._dragStartX = this._dragLastX = e.clientX;
+    this._dragStartY = this._dragLastY = e.clientY;
+    this._pointer(e.clientX, e.clientY);
+  }
+
+  _pointerMove(e) {
+    if (this._dragPointerId === e.pointerId) {
+      const dx = e.clientX - this._dragLastX;
+      const dy = e.clientY - this._dragLastY;
+      const total = Math.hypot(e.clientX - this._dragStartX, e.clientY - this._dragStartY);
+      if (!this._dragging && total >= DRAG_THRESHOLD) {
+        this._dragging = true;
+        this._dragMoved = true;
+        this.canvas.classList.add("is-dragging");
+        document.body.classList.add("is-dragging-galaxy");
+        this._setHover(null);
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          /* already captured or unsupported */
+        }
+      }
+      if (this._dragging) {
+        e.preventDefault();
+        this._dragLastX = e.clientX;
+        this._dragLastY = e.clientY;
+        this.viewYaw += dx * YAW_PER_PX;
+        this.viewPitch = clamp(this.viewPitch + dy * PITCH_PER_PX, PITCH_MIN, PITCH_MAX);
+        this._update(this.time);
+        this._draw();
+        this._drawTwinkles();
+        this.onFrame(this);
+        return;
+      }
+    }
+    this._pointer(e.clientX, e.clientY);
+  }
+
+  _pointerUp(e) {
+    if (this._dragPointerId !== e.pointerId && e.type !== "lostpointercapture") return;
+    if (this._dragPointerId === null) return;
+    const id = this._dragPointerId;
+    const wasDragging = this._dragging;
+    this._dragPointerId = null;
+    this._dragging = false;
+    this.canvas.classList.remove("is-dragging");
+    document.body.classList.remove("is-dragging-galaxy");
+    try {
+      if (this.canvas.hasPointerCapture?.(id)) this.canvas.releasePointerCapture(id);
+    } catch {
+      /* already released */
+    }
+    this._pointer(e.clientX ?? this._dragLastX, e.clientY ?? this._dragLastY);
+    this._dragMoved = wasDragging;
   }
 
   _hitTest(x, y) {

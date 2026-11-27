@@ -103,6 +103,15 @@ buildBadges(galaxy);
 canvas.setAttribute("aria-label", galaxy.ariaLabel());
 window.__galaxy = galaxy;
 
+const yawParam = params.has("yaw") ? Number(params.get("yaw")) : NaN;
+const pitchParam = params.has("pitch") ? Number(params.get("pitch")) : NaN;
+if (Number.isFinite(yawParam) || Number.isFinite(pitchParam)) {
+  galaxy.setView(
+    Number.isFinite(yawParam) ? yawParam : undefined,
+    Number.isFinite(pitchParam) ? pitchParam : undefined,
+  );
+}
+
 syncPauseButton();
 galaxy.start();
 

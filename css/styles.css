@@ -36,11 +36,24 @@ body {
   height: 100%;
   display: block;
   z-index: 1;
-  cursor: default;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  -webkit-user-drag: none;
 }
 
 #galaxy.is-hot {
   cursor: pointer;
+}
+
+#galaxy.is-dragging,
+#galaxy.is-dragging.is-hot {
+  cursor: grabbing;
+}
+
+body.is-dragging-galaxy {
+  user-select: none;
+  cursor: grabbing;
 }
 
 .fx-canvas {
